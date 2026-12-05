@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { supabaseAdmin } from '../config/supabase.js';
 import { requireAuth, requireAdmin } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
-import { ApiError, asyncHandler, getPage, pageMeta, notify } from '../utils/helpers.js';
+import { ApiError, asyncHandler, getPage, pageMeta, notify, isUuid } from '../utils/helpers.js';
 
 const r = Router();
 r.use(requireAuth, requireAdmin);
@@ -70,6 +70,22 @@ r.patch('/users/:id/role', validate(z.object({ role: z.enum(['user', 'business_o
   res.json({ data });
 }));
 
+// DELETE /api/admin/users/:id
+r.delete('/users/:id', asyncHandler(async (req, res) => {
+  const userId = req.params.id;
+  if (!isUuid(userId)) throw new ApiError(400, 'Invalid user id');
+  if (userId === req.user.id) throw new ApiError(400, 'You cannot delete your own account');
+
+  const { data: profile, error: profileError } = await supabaseAdmin.from('profiles')
+    .select('id').eq('id', userId).maybeSingle();
+  if (profileError) throw profileError;
+  if (!profile) throw new ApiError(404, 'User not found');
+
+  const { error } = await supabaseAdmin.auth.admin.deleteUser(userId);
+  if (error) throw new ApiError(500, error.message);
+  res.json({ data: { message: 'User deleted' } });
+}));
+
 // GET /api/admin/businesses?status=
 r.get('/businesses', asyncHandler(async (req, res) => {
   const pg = getPage(req.query);
@@ -96,6 +112,18 @@ r.patch('/businesses/:id', validate(z.object({
   if (status === 'suspended') await notify(data.owner_id, 'Business suspended', `${data.name} was suspended by an administrator.`, { businessId: data.id });
   if (isVerified) await notify(data.owner_id, 'Business verified', `${data.name} now has a verified badge.`, { businessId: data.id });
   res.json({ data });
+}));
+
+// DELETE /api/admin/businesses/:id
+r.delete('/businesses/:id', asyncHandler(async (req, res) => {
+  const businessId = req.params.id;
+  if (!isUuid(businessId)) throw new ApiError(400, 'Invalid business id');
+
+  const { data, error } = await supabaseAdmin.from('businesses')
+    .delete().eq('id', businessId).select('id').maybeSingle();
+  if (error) throw error;
+  if (!data) throw new ApiError(404, 'Business not found');
+  res.json({ data: { message: 'Business deleted' } });
 }));
 
 // DELETE /api/admin/reviews/:id  – moderation

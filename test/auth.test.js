@@ -49,6 +49,16 @@ test('admin payments list includes payer and purchase details with status filter
   assert.match(adminSource, /query\.eq\('status'/);
 } );
 
+test('admins can delete users and businesses', async () => {
+  const adminSource = await readFile(new URL('../src/routes/admin.js', import.meta.url), 'utf8');
+  assert.match(adminSource, /r\.use\(requireAuth, requireAdmin\)/);
+  assert.match(adminSource, /r\.delete\('\/users\/:id'/);
+  assert.match(adminSource, /auth\.admin\.deleteUser\(userId\)/);
+  assert.match(adminSource, /userId === req\.user\.id/);
+  assert.match(adminSource, /r\.delete\('\/businesses\/:id'/);
+  assert.match(adminSource, /from\('businesses'\)\s*\.delete\(\)\.eq\('id', businessId\)/);
+});
+
 test('public member directories are restricted to approved role categories', async () => {
   const directorySource = await readFile(new URL('../src/routes/directory.js', import.meta.url), 'utf8');
   const authSource = await readFile(new URL('../src/routes/auth.js', import.meta.url), 'utf8');
