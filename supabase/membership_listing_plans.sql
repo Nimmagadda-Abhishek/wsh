@@ -19,8 +19,8 @@ insert into public.plans (code, name, description, price_minor, currency, interv
 values
   ('member_monthly', 'WS Hub Monthly Membership', '₹3,100 first payment, then ₹299 monthly autopay', 310000, 'INR', 'month',
    '{"max_services":50,"featured":false,"analytics":true,"monthly_recurring_minor":29900,"first_payment_minor":310000}', true, 4),
-  ('member_yearly', 'WS Hub Yearly Membership', '₹5,200 auto-renewing each year', 520000, 'INR', 'year',
-   '{"max_services":50,"featured":false,"analytics":true,"yearly_recurring_minor":520000}', true, 5)
+  ('member_yearly', 'WS Hub Yearly Membership', 'Launching offer: ₹2 for the 1st year, then ₹5,200 annually', 520000, 'INR', 'year',
+   '{"max_services":50,"featured":false,"analytics":true,"yearly_recurring_minor":520000,"launch_offer_minor":200,"launch_offer_banner":"Launching Offer: Get 1st year for ₹2","original_yearly_minor":520000}', true, 5)
 on conflict (code) do update set
   name = excluded.name, description = excluded.description, price_minor = excluded.price_minor,
   currency = excluded.currency, interval = excluded.interval, features = excluded.features,

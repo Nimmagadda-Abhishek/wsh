@@ -68,3 +68,15 @@ test('public member directories are restricted to approved role categories', asy
   assert.match(directorySource, /eq\('approval_status', 'approved'\)/);
   assert.match(authSource, /member_type: memberType/);
 });
+
+test('yearly membership exposes a launching offer while preserving the ₹5,200 recurring price', async () => {
+  const paymentsSource = await readFile(new URL('../src/routes/payments.js', import.meta.url), 'utf8');
+  const yearlyMigrationSource = await readFile(new URL('../supabase/membership_listing_plans.sql', import.meta.url), 'utf8');
+  assert.match(paymentsSource, /Launching Offer/);
+  assert.match(paymentsSource, /firstYearMinor: 200/);
+  assert.match(paymentsSource, /originalYearMinor: 520000/);
+  assert.match(paymentsSource, /offer_id: env\.rzpYearlyLaunchOfferId/);
+  assert.match(paymentsSource, /RAZORPAY_YEARLY_LAUNCH_OFFER_ID/);
+  assert.match(yearlyMigrationSource, /launch_offer_minor":200/);
+  assert.match(yearlyMigrationSource, /yearly_recurring_minor":520000/);
+});

@@ -99,7 +99,29 @@ async function fulfillPayment(orderId, paymentId) {
 r.get('/plans', asyncHandler(async (req, res) => {
   const { data, error } = await supabaseAdmin.from('plans').select('*').eq('is_active', true).order('sort_order');
   if (error) throw error;
-  res.json({ data });
+  const plans = (data || []).map((plan) => plan.code === 'member_yearly'
+    ? {
+        ...plan,
+        launchOffer: {
+          type: 'launch',
+          title: 'Launching Offer',
+          firstYearMinor: 200,
+          originalYearMinor: 520000,
+          currency: 'INR',
+          bannerText: 'Launching Offer: Get 1st year for ₹2',
+        },
+      }
+    : plan);
+  res.json({
+    data: plans,
+    launchOffer: {
+      title: 'Launching Offer',
+      message: 'Get the Yearly Pro plan for ₹2 for the 1st year',
+      firstYearMinor: 200,
+      originalYearMinor: 520000,
+      currency: 'INR',
+    },
+  });
 }));
 
 // Signup is free. Keep these endpoints as compatibility shims for older clients.
@@ -130,17 +152,36 @@ r.post('/checkout', requireAuth, requireApproved, validate(z.object({ planCode: 
     const expectedAmount = isMonthly ? 29900 : 520000;
     if (gatewayPlan.period !== expectedPeriod || gatewayPlan.interval !== 1 || gatewayPlan.item?.amount !== expectedAmount || gatewayPlan.item?.currency !== 'INR')
       throw new ApiError(503, `The configured Razorpay plan must charge ₹${isMonthly ? '299 monthly' : '5,200 yearly'} in INR.`);
+    if (!isMonthly && !env.rzpYearlyLaunchOfferId)
+      throw new ApiError(503, 'The yearly launch offer is not configured. Set RAZORPAY_YEARLY_LAUNCH_OFFER_ID.');
     const subscription = await razorpay.subscriptions.create({
       plan_id: razorpayPlanId, total_count: 1200, quantity: 1, customer_notify: true,
       ...(isMonthly ? { addons: [{ item: { name: 'Initial membership payment', amount: 280100, currency: 'INR' } }] } : {}),
+      ...(!isMonthly ? { offer_id: env.rzpYearlyLaunchOfferId } : {}),
       notes: { plan_code: plan.code, user_id: req.user.id },
     });
+    const checkoutAmount = isMonthly ? plan.price_minor : 200;
     const { error } = await supabaseAdmin.from('payments').insert({
       user_id: req.user.id, business_id: null, plan_id: plan.id,
-      razorpay_order_id: subscription.id, amount: plan.price_minor, currency: plan.currency, status: 'created',
+      razorpay_order_id: subscription.id, amount: checkoutAmount, currency: plan.currency, status: 'created',
     });
     if (error) throw error;
-    return res.status(201).json({ data: { subscriptionId: subscription.id, amount: plan.price_minor, currency: plan.currency, keyId: env.rzpKeyId, plan: { code: plan.code, name: plan.name, interval: plan.interval }, prefill: { email: req.user.email } } });
+    return res.status(201).json({
+      data: {
+        subscriptionId: subscription.id,
+        amount: checkoutAmount,
+        currency: plan.currency,
+        keyId: env.rzpKeyId,
+        plan: { code: plan.code, name: plan.name, interval: plan.interval, recurringAmount: plan.price_minor },
+        launchOffer: isMonthly ? null : {
+          title: 'Launching Offer',
+          firstYearMinor: 200,
+          originalYearMinor: 520000,
+          currency: 'INR',
+        },
+        prefill: { email: req.user.email },
+      },
+    });
   }));
 
 // POST /api/payments/listing-fee/checkout { businessId } -> fixed ₹2 Razorpay order
