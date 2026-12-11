@@ -69,14 +69,14 @@ test('public member directories are restricted to approved role categories', asy
   assert.match(authSource, /member_type: memberType/);
 });
 
-test('yearly membership collects ₹2 through an order without a launch offer', async () => {
+test('yearly membership collects ₹2 through an order and caps autopay at ten annual cycles', async () => {
   const paymentsSource = await readFile(new URL('../src/routes/payments.js', import.meta.url), 'utf8');
   const envSource = await readFile(new URL('../src/config/env.js', import.meta.url), 'utf8');
   const yearlyMigrationSource = await readFile(new URL('../supabase/membership_listing_plans.sql', import.meta.url), 'utf8');
   assert.match(paymentsSource, /const isFirstTimeUser = !currentMembership/);
   assert.match(paymentsSource, /amount: 200/);
   assert.match(paymentsSource, /razorpay\.orders\.create/);
-  assert.doesNotMatch(paymentsSource, /total_count:\s*1200/);
+  assert.match(paymentsSource, /plan_id: razorpayPlanId, total_count: 10,/);
   assert.match(paymentsSource, /total_count:\s*100/);
   assert.doesNotMatch(paymentsSource, /rzpYearlyLaunchOfferId|RAZORPAY_YEARLY_LAUNCH_OFFER_ID|offer_id:/);
   assert.doesNotMatch(envSource, /rzpYearlyLaunchOfferId|RAZORPAY_YEARLY_LAUNCH_OFFER_ID/);

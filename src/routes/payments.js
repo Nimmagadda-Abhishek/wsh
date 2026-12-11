@@ -141,7 +141,7 @@ r.post('/checkout', requireAuth, requireApproved, validate(z.object({ planCode: 
     if (gatewayPlan.period !== expectedPeriod || gatewayPlan.interval !== 1 || gatewayPlan.item?.amount !== expectedAmount || gatewayPlan.item?.currency !== 'INR')
       throw new ApiError(503, `The configured Razorpay plan must charge ₹${isMonthly ? '299 monthly' : '5,200 yearly'} in INR.`);
     const subscription = !isMonthly ? await razorpay.subscriptions.create({
-      plan_id: razorpayPlanId, total_count: 100, quantity: 1, customer_notify: true,
+      plan_id: razorpayPlanId, total_count: 10, quantity: 1, customer_notify: true,
       notes: { plan_code: plan.code, user_id: req.user.id },
     }) : null;
     if (isMonthly) {
