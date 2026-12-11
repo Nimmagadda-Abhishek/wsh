@@ -89,7 +89,16 @@ async function fulfillPayment(orderId, paymentId) {
 
   const { data: plan } = await supabaseAdmin.from('plans').select('*').eq('id', pay.plan_id).single();
   if (plan && ['member_monthly', 'member_yearly'].includes(plan.code)) {
-    await activateAccountMembership(plan, pay.user_id, orderId);
+    let membershipSubscriptionId = orderId;
+    if (plan.code === 'member_yearly' && pay.amount === 200) {
+      try {
+        const gatewayOrder = await getRazorpay().orders.fetch(orderId);
+        membershipSubscriptionId = gatewayOrder.notes?.subscription_id || null;
+      } catch {
+        membershipSubscriptionId = null;
+      }
+    }
+    await activateAccountMembership(plan, pay.user_id, membershipSubscriptionId);
     await notify(pay.user_id, 'Payment successful', `${plan.name} is now active for your WS Hub account.`, { paymentId: pay.id });
   }
   return claimed;
@@ -131,15 +140,58 @@ r.post('/checkout', requireAuth, requireApproved, validate(z.object({ planCode: 
     const expectedAmount = isMonthly ? 29900 : 520000;
     if (gatewayPlan.period !== expectedPeriod || gatewayPlan.interval !== 1 || gatewayPlan.item?.amount !== expectedAmount || gatewayPlan.item?.currency !== 'INR')
       throw new ApiError(503, `The configured Razorpay plan must charge ₹${isMonthly ? '299 monthly' : '5,200 yearly'} in INR.`);
-    if (!isMonthly && isFirstTimeUser && !env.rzpYearlyLaunchOfferId)
-      throw new ApiError(503, 'The yearly subscription offer is not configured.');
-    const subscription = await razorpay.subscriptions.create({
-      plan_id: razorpayPlanId, total_count: 1200, quantity: 1, customer_notify: true,
-      ...(isMonthly ? { addons: [{ item: { name: 'Initial membership payment', amount: 280100, currency: 'INR' } }] } : {}),
-      ...(!isMonthly && isFirstTimeUser ? { offer_id: env.rzpYearlyLaunchOfferId } : {}),
+    const subscription = !isMonthly ? await razorpay.subscriptions.create({
+      plan_id: razorpayPlanId, total_count: 100, quantity: 1, customer_notify: true,
       notes: { plan_code: plan.code, user_id: req.user.id },
-    });
-    const checkoutAmount = isMonthly ? plan.price_minor : (isFirstTimeUser ? 200 : plan.price_minor);
+    }) : null;
+    if (isMonthly) {
+      const subscription = await razorpay.subscriptions.create({
+        plan_id: razorpayPlanId, total_count: 100, quantity: 1, customer_notify: true,
+        addons: [{ item: { name: 'Initial membership payment', amount: 280100, currency: 'INR' } }],
+        notes: { plan_code: plan.code, user_id: req.user.id },
+      });
+      const checkoutAmount = plan.price_minor;
+      const { error } = await supabaseAdmin.from('payments').insert({
+        user_id: req.user.id, business_id: null, plan_id: plan.id,
+        razorpay_order_id: subscription.id, amount: checkoutAmount, currency: plan.currency, status: 'created',
+      });
+      if (error) throw error;
+      return res.status(201).json({
+        data: {
+          subscriptionId: subscription.id,
+          amount: plan.price_minor,
+          currency: plan.currency,
+          keyId: env.rzpKeyId,
+          plan: { code: plan.code, name: plan.name, interval: plan.interval, recurringAmount: plan.price_minor },
+          prefill: { email: req.user.email },
+        },
+      });
+    }
+    if (isFirstTimeUser) {
+      const order = await razorpay.orders.create({
+        amount: 200,
+        currency: 'INR',
+        receipt: `yearly-${req.user.id.slice(0, 8)}-${Date.now()}`,
+        notes: { plan_code: plan.code, user_id: req.user.id, subscription_id: subscription.id },
+      });
+      const { error } = await supabaseAdmin.from('payments').insert({
+        user_id: req.user.id, business_id: null, plan_id: plan.id,
+        razorpay_order_id: order.id, amount: 200, currency: 'INR', status: 'created',
+      });
+      if (error) throw error;
+      return res.status(201).json({
+        data: {
+          orderId: order.id,
+          subscriptionId: subscription.id,
+          amount: 200,
+          currency: 'INR',
+          keyId: env.rzpKeyId,
+          plan: { code: plan.code, name: plan.name, interval: plan.interval, recurringAmount: plan.price_minor },
+          prefill: { email: req.user.email },
+        },
+      });
+    }
+    const checkoutAmount = plan.price_minor;
     const { error } = await supabaseAdmin.from('payments').insert({
       user_id: req.user.id, business_id: null, plan_id: plan.id,
       razorpay_order_id: subscription.id, amount: checkoutAmount, currency: plan.currency, status: 'created',
