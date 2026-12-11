@@ -305,7 +305,7 @@ insert into public.plans (code, name, description, price_minor, interval, featur
  ('pro','Pro','More services and analytics',49900,'month','{"max_services":50,"featured":false,"analytics":true}',2),
  ('premium','Premium','Featured placement on the homepage',99900,'month','{"max_services":500,"featured":true,"analytics":true}',3),
  ('member_monthly','WS Hub Monthly Membership','₹3,100 first payment, then ₹299 monthly autopay',310000,'month','{"max_services":50,"featured":false,"analytics":true,"monthly_recurring_minor":29900,"first_payment_minor":310000}',4),
- ('member_yearly','WS Hub Yearly Membership','Launching offer: ₹2 for the 1st year, then ₹5,200 annually',520000,'year','{"max_services":50,"featured":false,"analytics":true,"yearly_recurring_minor":520000,"launch_offer_minor":200,"launch_offer_banner":"Launching Offer: Get 1st year for ₹2","original_yearly_minor":520000}',5)
+ ('member_yearly','WS Hub Yearly Membership','₹5,200; auto-renews at ₹5,200 once each year',520000,'year','{"max_services":50,"featured":false,"analytics":true,"yearly_recurring_minor":520000,"renewal_banner":"₹5,200; auto-renews at ₹5,200 once each year"}',5)
 on conflict do nothing;
 
 -- To make yourself an admin after signing up:

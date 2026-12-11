@@ -69,14 +69,14 @@ test('public member directories are restricted to approved role categories', asy
   assert.match(authSource, /member_type: memberType/);
 });
 
-test('yearly membership exposes a launching offer while preserving the ₹5,200 recurring price', async () => {
+test('yearly membership collects ₹2 internally without exposing a launch offer', async () => {
   const paymentsSource = await readFile(new URL('../src/routes/payments.js', import.meta.url), 'utf8');
   const yearlyMigrationSource = await readFile(new URL('../supabase/membership_listing_plans.sql', import.meta.url), 'utf8');
-  assert.match(paymentsSource, /Launching Offer/);
-  assert.match(paymentsSource, /firstYearMinor: 200/);
-  assert.match(paymentsSource, /originalYearMinor: 520000/);
+  assert.match(paymentsSource, /const isFirstTimeUser = !currentMembership/);
   assert.match(paymentsSource, /offer_id: env\.rzpYearlyLaunchOfferId/);
-  assert.match(paymentsSource, /RAZORPAY_YEARLY_LAUNCH_OFFER_ID/);
-  assert.match(yearlyMigrationSource, /launch_offer_minor":200/);
+  assert.match(paymentsSource, /const checkoutAmount = isMonthly \? plan\.price_minor : \(isFirstTimeUser \? 200 : plan\.price_minor\)/);
+  assert.match(paymentsSource, /amount: plan\.price_minor/);
+  assert.doesNotMatch(paymentsSource, /Launching Offer|launchOffer|bannerText|firstYearMinor/);
+  assert.doesNotMatch(yearlyMigrationSource, /Launching Offer|launch_offer|1st year/);
   assert.match(yearlyMigrationSource, /yearly_recurring_minor":520000/);
 });
