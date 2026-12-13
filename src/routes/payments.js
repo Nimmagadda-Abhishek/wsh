@@ -17,9 +17,13 @@ const getRazorpay = () => {
 const requirePaymentsEnabled = () => {
   if (!env.paymentsEnabled) throw new ApiError(503, 'Payments are temporarily unavailable.');
 };
-// The three-day introductory offer ends at this fixed IST timestamp.
-const membershipOfferEndsAt = new Date('2026-12-16T19:46:54+05:30');
-const isMembershipOfferActive = () => Date.now() < membershipOfferEndsAt.getTime();
+async function reserveMembershipOffer(userId, planCode) {
+  const { data, error } = await supabaseAdmin.rpc('reserve_membership_offer_slot', {
+    p_user_id: userId, p_plan_code: planCode,
+  });
+  if (error) throw new ApiError(503, 'The limited membership offer is not ready yet. Please try again shortly.');
+  return data === true;
+}
 
 const safeEqual = (a, b) => {
   const x = Buffer.from(a || ''), y = Buffer.from(b || '');
@@ -70,6 +74,10 @@ async function fulfillPayment(orderId, paymentId) {
       const { error } = await supabaseAdmin.from('businesses').update({ listing_fee_paid: true })
         .eq('id', pay.business_id).eq('owner_id', pay.user_id);
       if (error) throw error;
+    } else if (pay.plan_id) {
+      const { data: paidPlan } = await supabaseAdmin.from('plans').select('code').eq('id', pay.plan_id).maybeSingle();
+      if (['member_monthly', 'member_yearly'].includes(paidPlan?.code))
+        await supabaseAdmin.rpc('complete_membership_offer_reservation', { p_user_id: pay.user_id });
     }
     return pay;
   }
@@ -93,7 +101,7 @@ async function fulfillPayment(orderId, paymentId) {
   const { data: plan } = await supabaseAdmin.from('plans').select('*').eq('id', pay.plan_id).single();
   if (plan && ['member_monthly', 'member_yearly'].includes(plan.code)) {
     let membershipSubscriptionId = orderId;
-    if (plan.code === 'member_yearly' && [200, 199900].includes(pay.amount)) {
+    if (plan.code === 'member_yearly' && [200, 299900].includes(pay.amount)) {
       try {
         const gatewayOrder = await getRazorpay().orders.fetch(orderId);
         membershipSubscriptionId = gatewayOrder.notes?.subscription_id || null;
@@ -102,6 +110,8 @@ async function fulfillPayment(orderId, paymentId) {
       }
     }
     await activateAccountMembership(plan, pay.user_id, membershipSubscriptionId);
+    const { error: offerError } = await supabaseAdmin.rpc('complete_membership_offer_reservation', { p_user_id: pay.user_id });
+    if (offerError) throw offerError;
     await notify(pay.user_id, 'Payment successful', `${plan.name} is now active for your WS Hub account.`, { paymentId: pay.id });
   }
   return claimed;
@@ -143,16 +153,17 @@ r.post('/checkout', requireAuth, requireApproved, validate(z.object({ planCode: 
     const expectedAmount = isMonthly ? 29900 : 520000;
     if (gatewayPlan.period !== expectedPeriod || gatewayPlan.interval !== 1 || gatewayPlan.item?.amount !== expectedAmount || gatewayPlan.item?.currency !== 'INR')
       throw new ApiError(503, `The configured Razorpay plan must charge ₹${isMonthly ? '299 monthly' : '5,200 yearly'} in INR.`);
+    const offerApplied = isFirstTimeUser ? await reserveMembershipOffer(req.user.id, plan.code) : false;
     const subscription = !isMonthly ? await razorpay.subscriptions.create({
       plan_id: razorpayPlanId, total_count: 10, quantity: 1, customer_notify: true,
       notes: { plan_code: plan.code, user_id: req.user.id },
     }) : null;
     if (isMonthly) {
-      const firstPayment = isMembershipOfferActive() ? 299900 : 310000;
+      const firstPayment = offerApplied ? 199900 : 310000;
       const subscription = await razorpay.subscriptions.create({
         plan_id: razorpayPlanId, total_count: 100, quantity: 1, customer_notify: true,
         addons: [{ item: { name: 'Initial membership payment', amount: firstPayment - 29900, currency: 'INR' } }],
-        notes: { plan_code: plan.code, user_id: req.user.id },
+        notes: { plan_code: plan.code, user_id: req.user.id, first_100_offer: String(offerApplied) },
       });
       const checkoutAmount = firstPayment;
       const { error } = await supabaseAdmin.from('payments').insert({
@@ -163,33 +174,35 @@ r.post('/checkout', requireAuth, requireApproved, validate(z.object({ planCode: 
       return res.status(201).json({
         data: {
           subscriptionId: subscription.id,
-          amount: plan.price_minor,
+          amount: checkoutAmount,
           currency: plan.currency,
           keyId: env.rzpKeyId,
+          offerApplied,
           plan: { code: plan.code, name: plan.name, interval: plan.interval, recurringAmount: plan.price_minor },
           prefill: { email: req.user.email },
         },
       });
     }
-    if (isFirstTimeUser && isMembershipOfferActive()) {
+    if (offerApplied) {
       const order = await razorpay.orders.create({
-        amount: 199900,
+        amount: 299900,
         currency: 'INR',
         receipt: `yearly-${req.user.id.slice(0, 8)}-${Date.now()}`,
-        notes: { plan_code: plan.code, user_id: req.user.id, subscription_id: subscription.id },
+        notes: { plan_code: plan.code, user_id: req.user.id, subscription_id: subscription.id, first_100_offer: 'true' },
       });
       const { error } = await supabaseAdmin.from('payments').insert({
         user_id: req.user.id, business_id: null, plan_id: plan.id,
-        razorpay_order_id: order.id, amount: 199900, currency: 'INR', status: 'created',
+        razorpay_order_id: order.id, amount: 299900, currency: 'INR', status: 'created',
       });
       if (error) throw error;
       return res.status(201).json({
         data: {
           orderId: order.id,
           subscriptionId: subscription.id,
-          amount: 199900,
+          amount: 299900,
           currency: 'INR',
           keyId: env.rzpKeyId,
+          offerApplied: true,
           plan: { code: plan.code, name: plan.name, interval: plan.interval, recurringAmount: plan.price_minor },
           prefill: { email: req.user.email },
         },
@@ -207,6 +220,7 @@ r.post('/checkout', requireAuth, requireApproved, validate(z.object({ planCode: 
         amount: plan.price_minor,
         currency: plan.currency,
         keyId: env.rzpKeyId,
+        offerApplied: false,
         plan: { code: plan.code, name: plan.name, interval: plan.interval, recurringAmount: plan.price_minor },
         prefill: { email: req.user.email },
       },
@@ -285,7 +299,17 @@ export const webhookHandler = asyncHandler(async (req, res) => {
   } else if (event.event === 'payment.failed' && (p?.subscription_id || p?.order_id)) {
     const orderId = p.subscription_id || p.order_id;
     const eventTicket = await cancelFailedEventTicketOrder(orderId, p.id);
-    if (!eventTicket) await supabaseAdmin.from('payments').update({ status: 'failed', razorpay_payment_id: p.id }).eq('razorpay_order_id', orderId).eq('status', 'created');
+    if (!eventTicket) {
+      const { data: failedPayment } = await supabaseAdmin.from('payments').select('user_id, plan:plans(code)').eq('razorpay_order_id', orderId).maybeSingle();
+      await supabaseAdmin.from('payments').update({ status: 'failed', razorpay_payment_id: p.id }).eq('razorpay_order_id', orderId).eq('status', 'created');
+      if (['member_monthly', 'member_yearly'].includes(failedPayment?.plan?.code)) {
+        const { data: pendingMembershipPayments } = await supabaseAdmin.from('payments')
+          .select('id, plan:plans(code)').eq('user_id', failedPayment.user_id).eq('status', 'created');
+        const hasOtherPendingCheckout = pendingMembershipPayments?.some((pending) => ['member_monthly', 'member_yearly'].includes(pending.plan?.code));
+        if (!hasOtherPendingCheckout)
+          await supabaseAdmin.rpc('release_membership_offer_reservation', { p_user_id: failedPayment.user_id });
+      }
+    }
   } else if (event.event === 'subscription.charged') {
     const sub = event.payload?.subscription?.entity;
     if (sub?.id) {
