@@ -16,7 +16,7 @@ const email = z.string().trim().toLowerCase().email();
 r.post('/signup', validate(z.object({
   email, password,
   fullName: z.string().trim().min(2).max(100),
-  phone: z.string().trim().max(20).optional(),
+  phone: z.string().trim().min(1, 'Mobile number is required').max(20),
   accountType: z.enum(['user', 'business_owner']).optional(),
   memberType: z.enum(['founder', 'business', 'investor', 'mentor', 'student', 'professional']).optional(),
 })), asyncHandler(async (req, res) => {
